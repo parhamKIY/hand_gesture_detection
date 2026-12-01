@@ -1,1 +1,30 @@
 پروژه دوم یادگیری عمیق.pdf
+
+# Datasets and raw media
+dataset/
+data/
+raw_data/
+*.zip
+*.jpg
+*.jpeg
+*.png
+*.mp4
+*.avi
+
+# Models, weights, exports, and training runs
+runs/
+weights/
+models/
+exports/
+*.pt
+*.onnx
+*.engine
+*.tflite
+*.task
+
+# Python and Jupyter artifacts
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
