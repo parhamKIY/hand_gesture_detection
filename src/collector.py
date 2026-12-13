@@ -277,7 +277,7 @@ def run_webcam_collector(
     target_per_class: int = 150,
     camera_index: int = 0,
     mirror: bool = True,
-    burst_interval: float = 0.25,
+    burst_interval: float = 0.5,
     pad_ratio: float = 0.22,
     raw_dir: Path = RAW_DATA_DIR,
     frame_width: int = 1280,
