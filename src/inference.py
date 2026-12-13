@@ -76,6 +76,8 @@ def run_realtime_demo(
     mirror: bool | None = None,
     use_handedness: bool = True,
     save_video_path: str | Path | None = None,
+    frame_width: int = 1280,
+    frame_height: int = 720,
 ) -> None:
     """Run real-time gesture detection on a webcam stream or video file."""
     model_path = Path(model_path)
@@ -99,13 +101,11 @@ def run_realtime_demo(
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video source: {source}")
 
+    if is_webcam:
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, frame_width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, frame_height)
+
     writer = None
-    if save_video_path is not None:
-        fps_out = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        w_out = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        h_out = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(str(save_video_path), fourcc, fps_out, (w_out, h_out))
 
     window_name = "YOLOv26 Hand Gesture Recognition"
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
@@ -197,7 +197,12 @@ def run_realtime_demo(
                 cv2.LINE_AA,
             )
 
-            if writer is not None:
+            if save_video_path is not None:
+                if writer is None:
+                    fps_out = cap.get(cv2.CAP_PROP_FPS)
+                    fps_out = fps_out if fps_out and fps_out > 1.0 else 20.0
+                    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                    writer = cv2.VideoWriter(str(save_video_path), fourcc, fps_out, (w, h))
                 writer.write(frame)
             cv2.imshow(window_name, frame)
 
