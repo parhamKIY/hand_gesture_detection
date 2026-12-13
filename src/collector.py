@@ -49,7 +49,7 @@ def ensure_hand_landmarker(model_path: Path = HAND_LANDMARKER_PATH) -> Path:
 def create_hand_landmarker(
     model_path: Path = HAND_LANDMARKER_PATH,
     num_hands: int = 2,
-    min_detection_confidence: float = 0.5,
+    min_detection_confidence: float = 0.35,
 ) -> vision.HandLandmarker:
     """Create a configured MediaPipe HandLandmarker instance for IMAGE mode."""
     resolved = ensure_hand_landmarker(model_path)
@@ -120,10 +120,13 @@ def extract_boxes_for_class(
         return [], "No hand detected (press B for manual box)"
 
     if class_name in TWO_HAND_CLASSES:
-        if class_name == "steepling_hands" and len(hands) < 2:
-            return [], "Show BOTH hands for steepling_hands (or press B)"
-        # Union bounding box around all detected hands for two-hand gestures.
-        return [landmarks_to_yolo_box(hands, pad_ratio=pad_ratio)], f"2-hand union ({len(hands)} hand(s))"
+        if len(hands) < 2:
+            return [], f"Need BOTH hands visible ({len(hands)}/2 detected) or press B"
+        box = landmarks_to_yolo_box(hands, pad_ratio=pad_ratio)
+        if box[2] < 0.12 or box[3] < 0.12:
+            return [], "Hands too small/unclear, hold steady"
+        # Union bounding box around both detected hands for two-hand gestures.
+        return [box], "2-hand union OK (2/2 hands)"
 
     if allow_multi_single_hand or len(hands) == 1:
         boxes = [landmarks_to_yolo_box([hand], pad_ratio=pad_ratio) for hand in hands]
@@ -219,7 +222,7 @@ def _draw_hud(
     mode_color = (0, 80, 255) if auto_burst else (0, 220, 120)
     cv2.putText(
         canvas,
-        f"[{class_idx}/{len(GESTURE_CLASSES) - 1}] {class_name.upper()}  |  Saved: {saved_count}/{target_per_class}",
+        f"Class {class_idx + 1}/{len(GESTURE_CLASSES)}: {class_name.upper()}  |  Saved: {saved_count}/{target_per_class}",
         (14, 30),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.72,
@@ -324,11 +327,15 @@ def run_webcam_collector(
                 )
 
                 now = time.monotonic()
-                if auto_burst and boxes and (now - last_capture_time >= burst_interval):
+                if auto_burst and counts[class_name] >= target_per_class:
+                    auto_burst = False
+                elif auto_burst and boxes and (now - last_capture_time >= burst_interval):
                     save_yolo_sample(frame, class_name, boxes, raw_dir=raw_dir)
                     counts[class_name] += 1
                     last_capture_time = now
                     flash_until = now + 0.08
+                    if counts[class_name] >= target_per_class:
+                        auto_burst = False
 
                 preview = frame.copy()
                 _draw_landmarks_and_boxes(preview, detection, boxes)
@@ -347,30 +354,34 @@ def run_webcam_collector(
                 cv2.imshow(window_name, preview)
 
                 key = cv2.waitKey(1) & 0xFF
-                if key in (ord("q"), 27):  # Q or ESC
+                key_char = chr(key).lower() if 32 <= key < 127 else ""
+                if key == 27 or key_char == "q":  # Q or ESC
                     break
                 if key == ord(" "):
                     if boxes:
                         save_yolo_sample(frame, class_name, boxes, raw_dir=raw_dir)
                         counts[class_name] += 1
                         flash_until = time.monotonic() + 0.12
-                elif key == ord("r"):
-                    auto_burst = not auto_burst
-                    last_capture_time = 0.0
-                elif key == ord("b"):
+                elif key_char == "r":
+                    if not auto_burst and counts[class_name] >= target_per_class:
+                        status_msg = "Target reached! Press N for next class (or SPACE for extra)"
+                    else:
+                        auto_burst = not auto_burst
+                        last_capture_time = 0.0
+                elif key_char == "b":
                     auto_burst = False
                     roi = cv2.selectROI(window_name, frame, fromCenter=False, showCrosshair=True)
                     manual_box = pixel_rect_to_yolo_box(roi, frame.shape[1], frame.shape[0])
                     if manual_box is not None:
                         save_yolo_sample(frame, class_name, [manual_box], raw_dir=raw_dir)
                         counts[class_name] += 1
-                elif key in (ord("n"), ord("]")):
+                elif key_char in ("n", "]"):
                     auto_burst = False
                     class_idx = (class_idx + 1) % len(GESTURE_CLASSES)
-                elif key in (ord("p"), ord("[")):
+                elif key_char in ("p", "["):
                     auto_burst = False
                     class_idx = (class_idx - 1) % len(GESTURE_CLASSES)
-                elif key == ord("m"):
+                elif key_char == "m":
                     mirror = not mirror
         finally:
             cap.release()
