@@ -29,7 +29,7 @@ GESTURE_CLASSES: list[str] = [
     "shaka",            # 9: Shaka sign (thumb + pinky extended)
     "knocking_fist",    # 10: Closed fist (knuckles / front fist)
     "pinching",         # 11: Pinching gesture (thumb + index nearly touching)
-    "hush",             # 12: Hush gesture (vertical index finger)
+    "hush",             # 12: Hush gesture (flat horizontal hand sideways)
     "fingers_crossed",  # 13: Index and middle fingers crossed
     "steepling_hands",  # 14: Two hands with fingertips touching in a steeple
 ]
@@ -37,7 +37,7 @@ GESTURE_CLASSES: list[str] = [
 TWO_HAND_CLASSES: set[str] = {"wave", "steepling_hands"}
 
 GESTURE_HINTS: dict[str, str] = {
-    "wave": "2 hands open side-by-side (or 1 waving hand)",
+    "wave": "2 open hands side-by-side",
     "thumbs_up": "1 hand, thumb up; vary angles & L/R hand",
     "thumbs_down": "1 hand, thumb down; vary angles & L/R hand",
     "victory": "Peace / V-sign facing camera",
@@ -49,7 +49,7 @@ GESTURE_HINTS: dict[str, str] = {
     "shaka": "Thumb + pinky extended, tilted ~45 deg",
     "knocking_fist": "Closed fist facing camera (knuckles / front)",
     "pinching": "Thumb & index pinching horizontally (small gap)",
-    "hush": "Vertical index finger (like shush gesture)",
+    "hush": "Flat horizontal hand sideways with thumb up",
     "fingers_crossed": "Index & middle fingers crossed",
     "steepling_hands": "2 hands fingertips touching like a steeple",
 }
