@@ -1,4 +1,4 @@
-"""Real-time YOLOv26 gesture inference with optional MediaPipe Left/Right hand bonus."""
+"""Real-time YOLOv26 gesture inference with safe device selection and MediaPipe L/R hand bonus."""
 
 from __future__ import annotations
 
@@ -7,10 +7,32 @@ from pathlib import Path
 
 import cv2
 import mediapipe as mp
+import numpy as np
+import torch
+from mediapipe.tasks.python import vision
 from ultralytics import YOLO
 
 from .collector import create_hand_landmarker
 from .config import TWO_HAND_CLASSES
+
+
+def _resolve_inference_device(model_path: Path, requested_device: int | str | None = None) -> int | str:
+    """Pick a safe runtime device without triggering blocking Ultralytics AutoUpdate downloads."""
+    if requested_device is not None:
+        return requested_device
+
+    suffix = model_path.suffix.lower()
+    if suffix == ".onnx":
+        try:
+            import onnxruntime as ort
+
+            if "CUDAExecutionProvider" in ort.get_available_providers():
+                return 0
+        except Exception:
+            pass
+        return "cpu"
+
+    return 0 if torch.cuda.is_available() else "cpu"
 
 
 def _match_handedness(
@@ -50,12 +72,23 @@ def run_realtime_demo(
     source: int | str = 0,
     conf: float = 0.45,
     imgsz: int = 640,
+    device: int | str | None = None,
     mirror: bool | None = None,
     use_handedness: bool = True,
     save_video_path: str | Path | None = None,
 ) -> None:
     """Run real-time gesture detection on a webcam stream or video file."""
+    model_path = Path(model_path)
+    run_device = _resolve_inference_device(model_path, requested_device=device)
+    device_tag = "CPU" if str(run_device).lower() == "cpu" else "GPU"
+
+    print(f"Loading {model_path.name} on {device_tag} (device={run_device})...")
     model = YOLO(str(model_path), task="detect")
+
+    # Warm up the backend BEFORE opening the OpenCV window so the GUI never freezes as 'Not Responding'.
+    warmup_img = np.zeros((480, 640, 3), dtype=np.uint8)
+    model.predict(warmup_img, imgsz=imgsz, conf=conf, device=run_device, verbose=False)
+
     is_webcam = isinstance(source, int)
     if mirror is None:
         mirror = is_webcam
@@ -77,7 +110,18 @@ def run_realtime_demo(
     window_name = "YOLOv26 Hand Gesture Recognition"
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
 
-    landmarker = create_hand_landmarker(num_hands=2) if use_handedness else None
+    landmarker = (
+        create_hand_landmarker(
+            num_hands=2,
+            min_detection_confidence=0.45,
+            min_tracking_confidence=0.45,
+            running_mode=vision.RunningMode.VIDEO,
+        )
+        if use_handedness
+        else None
+    )
+    start_ts = time.monotonic()
+    last_ts_ms = -1
     prev_t = time.perf_counter()
     fps_smooth = 0.0
 
@@ -90,12 +134,25 @@ def run_realtime_demo(
                 frame = cv2.flip(frame, 1)
 
             h, w = frame.shape[:2]
-            results = model.predict(frame, imgsz=imgsz, conf=conf, verbose=False)[0]
+            results = model.predict(
+                frame,
+                imgsz=imgsz,
+                conf=conf,
+                device=run_device,
+                verbose=False,
+            )[0]
 
             mp_result = None
             if landmarker is not None and len(results.boxes) > 0:
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                mp_result = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+                ts_ms = int((time.monotonic() - start_ts) * 1000)
+                if ts_ms <= last_ts_ms:
+                    ts_ms = last_ts_ms + 1
+                last_ts_ms = ts_ms
+                mp_result = landmarker.detect_for_video(
+                    mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb),
+                    ts_ms,
+                )
 
             for box in results.boxes:
                 x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
@@ -131,10 +188,10 @@ def run_realtime_demo(
 
             cv2.putText(
                 frame,
-                f"FPS: {fps_smooth:.1f} | Source: {Path(str(model_path)).name}",
+                f"FPS: {fps_smooth:.1f} | {model_path.name} ({device_tag}) | Press Q to Quit",
                 (14, 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
+                0.68,
                 (0, 255, 255),
                 2,
                 cv2.LINE_AA,
@@ -144,7 +201,11 @@ def run_realtime_demo(
                 writer.write(frame)
             cv2.imshow(window_name, frame)
 
-            if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
+            key = cv2.waitKey(1) & 0xFF
+            key_char = chr(key).lower() if 32 <= key < 127 else ""
+            if key == 27 or key_char == "q":
+                break
+            if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
         if landmarker is not None:
