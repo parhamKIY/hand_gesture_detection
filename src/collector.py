@@ -49,24 +49,27 @@ def ensure_hand_landmarker(model_path: Path = HAND_LANDMARKER_PATH) -> Path:
 def create_hand_landmarker(
     model_path: Path = HAND_LANDMARKER_PATH,
     num_hands: int = 2,
-    min_detection_confidence: float = 0.35,
+    min_detection_confidence: float = 0.5,
+    min_tracking_confidence: float = 0.5,
+    running_mode: vision.RunningMode = vision.RunningMode.IMAGE,
 ) -> vision.HandLandmarker:
-    """Create a configured MediaPipe HandLandmarker instance for IMAGE mode."""
+    """Create a configured MediaPipe HandLandmarker instance."""
     resolved = ensure_hand_landmarker(model_path)
     options = vision.HandLandmarkerOptions(
         base_options=mp_python.BaseOptions(model_asset_path=str(resolved)),
-        running_mode=vision.RunningMode.IMAGE,
+        running_mode=running_mode,
         num_hands=num_hands,
         min_hand_detection_confidence=min_detection_confidence,
         min_hand_presence_confidence=min_detection_confidence,
+        min_tracking_confidence=min_tracking_confidence,
     )
     return vision.HandLandmarker.create_from_options(options)
 
 
 def landmarks_to_yolo_box(
     landmark_groups: Sequence[Sequence],
-    pad_ratio: float = 0.22,
-    min_pad: float = 0.03,
+    pad_ratio: float = 0.26,
+    min_pad: float = 0.035,
 ) -> tuple[float, float, float, float]:
     """Convert one or more hand landmark lists into a padded YOLO bbox (xc, yc, w, h)."""
     xs = [lm.x for hand in landmark_groups for lm in hand]
@@ -111,7 +114,7 @@ def pixel_rect_to_yolo_box(
 def extract_boxes_for_class(
     detection_result,
     class_name: str,
-    pad_ratio: float = 0.22,
+    pad_ratio: float = 0.26,
     allow_multi_single_hand: bool = False,
 ) -> tuple[list[tuple[float, float, float, float]], str]:
     """Build YOLO bounding boxes from MediaPipe landmarks according to class hand count."""
@@ -128,13 +131,16 @@ def extract_boxes_for_class(
         # Union bounding box around both detected hands for two-hand gestures.
         return [box], "2-hand union OK (2/2 hands)"
 
-    if allow_multi_single_hand or len(hands) == 1:
-        boxes = [landmarks_to_yolo_box([hand], pad_ratio=pad_ratio) for hand in hands]
-        return boxes, f"Detected {len(boxes)} hand(s)"
+    candidate_boxes = [landmarks_to_yolo_box([hand], pad_ratio=pad_ratio) for hand in hands]
+    valid_boxes = [b for b in candidate_boxes if b[2] >= 0.08 and b[3] >= 0.14]
+    if not valid_boxes:
+        return [], "Box too small/collapsed, hold hand clearer or press B"
+
+    if allow_multi_single_hand or len(valid_boxes) == 1:
+        return valid_boxes, f"Detected {len(valid_boxes)} hand(s)"
 
     # For single-hand gestures, default to the largest detected hand to avoid mislabeling a resting hand.
-    candidate_boxes = [landmarks_to_yolo_box([hand], pad_ratio=pad_ratio) for hand in hands]
-    best_box = max(candidate_boxes, key=lambda b: b[2] * b[3])
+    best_box = max(valid_boxes, key=lambda b: b[2] * b[3])
     return [best_box], "2 hands seen: keeping largest hand only"
 
 
@@ -278,7 +284,7 @@ def run_webcam_collector(
     camera_index: int = 0,
     mirror: bool = True,
     burst_interval: float = 0.5,
-    pad_ratio: float = 0.22,
+    pad_ratio: float = 0.26,
     raw_dir: Path = RAW_DATA_DIR,
     frame_width: int = 1280,
     frame_height: int = 720,
@@ -307,8 +313,15 @@ def run_webcam_collector(
     auto_burst = False
     last_capture_time = 0.0
     flash_until = 0.0
+    start_ts = time.monotonic()
+    last_ts_ms = -1
 
-    with create_hand_landmarker(num_hands=2) as detector:
+    with create_hand_landmarker(
+        num_hands=2,
+        min_detection_confidence=0.5,
+        min_tracking_confidence=0.5,
+        running_mode=vision.RunningMode.VIDEO,
+    ) as detector:
         try:
             while True:
                 ok, frame = cap.read()
@@ -320,7 +333,11 @@ def run_webcam_collector(
                 class_name = GESTURE_CLASSES[class_idx]
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                detection = detector.detect(mp_img)
+                ts_ms = int((time.monotonic() - start_ts) * 1000)
+                if ts_ms <= last_ts_ms:
+                    ts_ms = last_ts_ms + 1
+                last_ts_ms = ts_ms
+                detection = detector.detect_for_video(mp_img, ts_ms)
 
                 boxes, status_msg = extract_boxes_for_class(
                     detection, class_name=class_name, pad_ratio=pad_ratio
