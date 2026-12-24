@@ -11,6 +11,11 @@ raw_data/
 *.mp4
 *.avi
 
+# Tracked README graphics and benchmark plots
+!assets/
+!assets/*.png
+!assets/*.svg
+
 # Models, weights, exports, and training runs
 runs/
 weights/
@@ -30,4 +35,4 @@ __pycache__/
 Thumbs.db
 
 
-output.zip
+note.txt
